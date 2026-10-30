@@ -5,6 +5,8 @@ fi
 # Path and Environment Variables
 export PATH="$HOME/.cargo/bin:$PATH"
 export PATH="$HOME/.local/bin:$PATH"
+export UV_INDEX_GITLAB_USERNAME=lftx_pypi_access_dev
+export UV_INDEX_GITLAB_PASSWORD=gldt-Ygtory-dpfaTGe_cptaK
 
 # Aliases
 alias v="nvim"
@@ -56,3 +58,6 @@ bindkey -M emacs '^Xe' edit-command-line
 bindkey -M viins '^Xe' edit-command-line
 bindkey -M vicmd 'v'   edit-command-line
 
+
+# Local secrets (untracked, chmod 600)
+[[ -r ~/.secrets.zsh ]] && source ~/.secrets.zsh
