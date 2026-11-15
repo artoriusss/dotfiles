@@ -32,3 +32,23 @@ desc = "Go ~/Logs"
 on   = [ "c", "a", "a" ]
 run  = "plugin compress"
 desc = "Archive selected files"
+
+[[mgr.prepend_keymap]]
+on   = ["<A-g>"]
+run  = "plugin driveget -- sel"
+desc = "Drive: fast-download selected/hovered (in ~/GDrive/TestingLogs)"
+
+[[mgr.prepend_keymap]]
+on   = ["<A-p>"]
+run  = "plugin driveget -- pick"
+desc = "Drive: fzf-pick files/folders to download"
+
+[[mgr.prepend_keymap]]
+on   = ["<A-G>"]
+run  = "plugin driveget -- log"
+desc = "Drive: view latest download log"
+
+[[mgr.prepend_keymap]]
+on   = ["<A-r>"]
+run  = "plugin driveget -- refresh"
+desc = "Drive: flush rclone mount cache and re-read this dir"
