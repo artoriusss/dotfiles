@@ -1,0 +1,67 @@
+{
+  "global": {
+    "alt-1": "space.select:1",
+    "alt-2": "space.select:2",
+    "alt-3": "space.select:3",
+    "alt-4": "space.select:4",
+    "alt-5": "space.select:5",
+    "alt-6": "space.select:6",
+    "alt-7": "space.select:7",
+    "alt-8": "space.select:8",
+    "alt-9": "space.select:9",
+
+    "alt-s": "mod.open:zox",
+    "alt-a": "mod.open:picker",
+    "alt-[": "nav.scrollback",
+    "alt-e": "space.next",
+    "alt-i": "space.prev",
+    "alt-shift-c": "space.new",
+    "alt-l": "nav.last",
+    "alt-f": "nav.toggle-fs",
+    "alt-d": "nav.toggle-services",
+    "alt-m": "nav.toggle-monitor",
+
+    "alt-n": "tab.prev",
+    "alt-o": "tab.next",
+    "alt-c": "tab.new",
+    "ctrl-tab": "tab.next",
+    "ctrl-shift-tab": "tab.prev",
+
+    "alt-shift-n": "pane.go:left",
+    "alt-shift-e": "pane.go:down",
+    "alt-shift-i": "pane.go:up",
+    "alt-shift-o": "pane.go:right",
+    "alt-left": "pane.go:left",
+    "alt-right": "pane.go:right",
+    "alt-v": "pane.split:right",
+    "alt--": "pane.split:down",
+    "alt-x": "pane.close",
+    "alt-z": "pane.zoom",
+
+    "alt-down": "agent.next",
+    "alt-up": "agent.prev",
+
+    "alt-b": "layout.toggle:sidebar",
+    "alt-p": "app.palette",
+    "ctrl-shift-l": "layout.switch",
+    "ctrl-shift-w": "tab.close",
+    "f2": "tab.rename",
+    "shift-f2": "space.rename",
+
+    "ctrl-+": "app.zoom_in",
+    "ctrl-=": "app.zoom_in",
+    "ctrl--": "app.zoom_out",
+    "ctrl-0": "app.zoom_reset",
+    "ctrl-?": "app.help",
+    "ctrl-shift-/": "app.help",
+    "ctrl-shift-?": "app.help",
+    "ctrl-,": "app.settings"
+  },
+  "terminal": {
+    "ctrl-shift-c": "terminal.copy",
+    "ctrl-shift-v": "terminal.paste",
+    "ctrl-insert": "terminal.copy",
+    "shift-insert": "terminal.paste",
+    "ctrl-shift-f": "terminal.search"
+  }
+}
