@@ -1,6 +1,7 @@
 // Space navigation, the Herdr App port of the TUI's workspace-history plugin.
 //
 //   nav.last              previous real space (MRU across all machines; _* skipped)
+//   nav.other             most recent real space on another machine (press again to come back)
 //   nav.toggle-fs         _fs       (yazi)  on the current space's machine
 //   nav.toggle-services   _services (shell) on the current space's machine
 //   nav.toggle-monitor    _monitor  (htop)  on the current space's machine
@@ -9,12 +10,13 @@
 // A toggle goes to that machine's technical space, making it if missing;
 // pressed inside it, it goes back to the last real space.
 //
-// Keys reach shown copies only, so this lives in a small status-bar block of
-// the `mine` layout, where it also shows where alt+l will go.
+// Keys reach shown copies only, so this is the status bar of the `mine` layout
+// (replacing the shipped workspace-status): the shown space's machine, branch
+// and agents on the left, where alt+l goes on the right. No key hints.
 
-import { View, div } from "gpui-kit";
+import { View, div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { spaces, run, theme, nextCommand, focused, hc, openOverlay, notify } from "herdr";
+import { spaces, machines, agents, run, theme, nextCommand, focused, hc, openOverlay, notify } from "herdr";
 
 const TECH = {
   "toggle-fs": { name: "_fs", argv: ["yazi"] },
@@ -93,8 +95,22 @@ export default class Nav extends View {
     if (s) run("space.select", { id: s.id });
   }
 
+  // Most recent real space on a machine other than the shown one; with no
+  // history there yet, the first real space on a reachable other machine.
+  goOther() {
+    const { all, act } = this.track();
+    const here = act?.machine ?? null;
+    const up = new Set(machines().filter((m) => m.layout !== "unavailable").map((m) => m.name ?? null));
+    const ok = (s) => s && !isTech(s) && (s.machine ?? null) !== here && up.has(s.machine ?? null);
+    const byId = new Map(all.map((s) => [s.id, s]));
+    const s = this.hist.map((id) => byId.get(id)).find(ok) ?? all.find(ok);
+    if (s) run("space.select", { id: s.id });
+    else notify({ title: "Other machine", body: "No space on another reachable machine", level: "info" });
+  }
+
   command(c) {
     if (c === "last") return this.goBack();
+    if (c === "other") return this.goOther();
     if (c === "scrollback") return void scrollback();
     const tech = TECH[c];
     if (!tech) return;
@@ -108,36 +124,43 @@ export default class Nav extends View {
 
   render() {
     const t = theme();
-    const s = this.lastReal();
+    const back = this.lastReal();
     const act = spaces().find((x) => x.active);
     const m = act?.machine ?? null;
-    const mc = machineColor(m);
-    const remote = m !== null;
+    const list = agents();
+    const needs = list.filter((a) => a.status === "blocked").length;
+    // One label style for every machine, local included.
+    const pill = (machine, small) => h_flex().flex_none().items_center().rounded(5).font_bold()
+      .h(small ? 16 : 19).px(small ? 5 : 8).text_size(small ? 10.5 : 11.5)
+      .bg(machineColor(machine)).text_color(t.background)
+      .child(machine ?? "local");
+    const item = (icon, text) => h_flex().gap(6).items_center()
+      .child(svg(`mods/workspace-chrome/${icon}.svg`).size(13)).child(text);
     return h_flex()
       .id("nav")
       .size_full()
-      // Remote: the block is tinted and topped with that machine's color.
-      .bg(remote ? `${mc}33` : t.chrome)
-      .border_t(remote ? 2 : 1)
-      .border_color(remote ? mc : t.border)
-      .px(10)
-      .gap(6)
+      .bg(t.chrome)
+      .border_t(1)
+      .border_color(t.border)
+      .px(12)
+      .gap(14)
       .items_center()
-      .text_size(11.5)
-      .text_color(t.dim)
-      .child(h_flex().flex_none().h(18).px(7).rounded(5).items_center()
-        .bg(remote ? mc : "#00000000")
-        .when(!remote, (el) => el.border_1().border_color(mc))
-        .text_color(remote ? t.background : mc).font_bold()
-        .child(remote ? m : "local"))
+      .text_size(11.8)
+      .text_color(t.muted)
+      .child(pill(m, false))
+      .when(Boolean(act?.branch), (el) => el.child(item("branch", act.branch)))
+      .child(h_flex().gap(6).items_center()
+        .child(div().size(6).rounded(3).bg(t.dim))
+        .child(`${list.length} ${list.length === 1 ? "agent" : "agents"}`)
+        .when(needs > 0, (el) => el.child(div().text_color(t.blocked).child(`· ${needs} ${needs === 1 ? "needs" : "need"} you`))))
       .child(div().flex_1())
-      .when(s !== null, (el) =>
-        el.child(h_flex().gap(6).items_center().min_w(0)
+      .when(back !== null, (el) =>
+        el.child(h_flex().id("nav-back").gap(6).items_center().min_w(0)
           .cursor_pointer()
           .hover((st) => st.text_color(t.foreground))
           .on_click(() => this.goBack())
-          .child(div().flex_none().child("alt+l"))
-          .child(div().text_color(s.machine ? machineColor(s.machine) : t.muted).truncate()
-            .child(s.machine ? `${s.name} · ${s.machine}` : s.name))));
+          .child(div().flex_none().text_color(t.dim).child("↩"))
+          .child(div().truncate().child(back.name))
+          .child(pill(back.machine ?? null, true))));
   }
 }

@@ -1,8 +1,9 @@
-// Zoxide space launcher: the Herdr App port of ~/.local/bin/herdr-pick-workspace,
-// one page per machine. Each page lists that machine's open spaces first, then
-// the zoxide directories *on that machine* that have no space yet.
+// Zoxide space launcher: the Herdr App port of ~/.local/bin/herdr-pick-workspace.
+// Opens on "All": every machine's open spaces, then the zoxide directories with no
+// space yet, the current machine first, each row tagged with its machine.
+// A machine page narrows the list to that machine.
 //
-//   [ / ]       previous / next machine (or click its tab)
+//   [ / ]       previous / next page: All, then each machine (or click its tab)
 //   ↑ ↓ / Tab   move
 //   Enter       go to the space, or make a space in that directory there
 //   ctrl+d      close the space (the app asks first) / drop the dir from zoxide
@@ -31,7 +32,8 @@ function machineColor(k) {
 }
 
 const keyOf = (m) => m ?? ""; // "" = this computer, as space.new {machine} takes it
-const labelOf = (k) => (k ? k : "This computer");
+const ALL = "*"; // page key for every machine at once
+const labelOf = (k) => (k === ALL ? "All" : k ? k : "This computer");
 const norm = (p) => (p || "/").replace(/(.)\/+$/, "$1");
 const tilde = (p, home) => (!home ? p : p === home ? "~" : p.startsWith(home + "/") ? "~" + p.slice(home.length) : p);
 
@@ -41,7 +43,8 @@ export default class Zox extends View {
     this.at = 0;
     this.data = {}; // machine key -> { state: "loading" | "ok" | "none" | "error", home, dirs }
     const active = spaces().find((s) => s.active);
-    this.machine = keyOf(active?.machine);
+    this.here = keyOf(active?.machine);
+    this.machine = ALL; // the page shown: ALL or a machine key
     this.input = InputState.new({ placeholder: "Space or directory…" });
     this.input.on("change", (_e, cx) => {
       this.filter = this.input.value();
@@ -82,7 +85,15 @@ export default class Zox extends View {
     closeOverlay(props().overlay);
   }
 
+  // ALL: spaces before directories, this machine before the others.
   rows(k) {
+    if (k !== ALL) return this.rowsOn(k);
+    const keys = this.machineKeys().sort((a, b) => (b === this.here) - (a === this.here));
+    const per = keys.map((m) => this.rowsOn(m));
+    return [...per.flatMap((r) => r.filter((x) => x.kind === "space")), ...per.flatMap((r) => r.filter((x) => x.kind === "dir"))];
+  }
+
+  rowsOn(k) {
     const terms = this.filter.toLowerCase().split(/\s+/).filter(Boolean);
     const hit = (s) => terms.every((t) => s.toLowerCase().includes(t));
     const d = this.data[k] ?? { dirs: [], home: null };
@@ -95,18 +106,18 @@ export default class Zox extends View {
     const out = [];
     for (const s of mine) {
       const label = tilde(where(s)[0] ?? norm(s.folder), d.home);
-      if (hit(`${s.name} ${label}`)) out.push({ kind: "space", s, label });
+      if (hit(`${s.name} ${label}`)) out.push({ kind: "space", s, label, k });
     }
     for (const dir of d.dirs) {
       if (taken.has(norm(dir))) continue;
       const label = tilde(dir, d.home);
-      if (hit(label)) out.push({ kind: "dir", dir, label });
+      if (hit(label)) out.push({ kind: "dir", dir, label, k });
     }
     return out;
   }
 
   switchMachine(by) {
-    const keys = this.machineKeys();
+    const keys = [ALL, ...this.machineKeys()];
     const i = Math.max(0, keys.indexOf(this.machine));
     this.machine = keys[(i + by + keys.length) % keys.length];
     this.at = 0;
@@ -116,7 +127,7 @@ export default class Zox extends View {
     if (!r) return;
     this.close();
     if (r.kind === "space") run("space.select", { id: r.s.id });
-    else run("space.new", { folder: r.dir, machine: this.machine, focus: true });
+    else run("space.new", { folder: r.dir, machine: r.k, focus: true });
   }
 
   forget(r, cx) {
@@ -129,7 +140,7 @@ export default class Zox extends View {
       run("space.close", { id: r.s.id });
       return;
     }
-    const k = this.machine;
+    const k = r.k;
     cx.spawn(async (cx) => {
       await exec("sh", ["-c", PATHS + 'zoxide remove -- "$1"', "sh", r.dir], { on: k || null });
       const d = this.data[k];
@@ -141,9 +152,12 @@ export default class Zox extends View {
   render() {
     const t = theme();
     const keys = this.machineKeys();
-    if (!keys.includes(this.machine)) this.machine = "";
+    if (this.machine !== ALL && !keys.includes(this.machine)) this.machine = ALL;
+    const all = this.machine === ALL;
     const rows = this.rows(this.machine);
-    const d = this.data[this.machine];
+    const d = all ? null : this.data[this.machine];
+    const loadingAny = keys.some((k) => this.data[k]?.state === "loading");
+    const unreachable = keys.filter((k) => this.data[k]?.state === "error");
     this.at = Math.max(0, Math.min(this.at, rows.length - 1));
     const start = Math.max(0, Math.min(this.at - Math.floor(MAX_ROWS / 2), rows.length - MAX_ROWS));
     const shown = rows.slice(start, start + MAX_ROWS);
@@ -151,8 +165,8 @@ export default class Zox extends View {
     const tab = (k) => {
       const on = k === this.machine;
       const n = this.rows(k).length;
-      const loading = this.data[k]?.state === "loading";
-      const mc = machineColor(k);
+      const loading = k === ALL ? loadingAny : this.data[k]?.state === "loading";
+      const mc = k === ALL ? t.foreground : machineColor(k);
       return h_flex()
         .id(`zx-m-${k || "here"}`)
         .px(10)
@@ -165,7 +179,7 @@ export default class Zox extends View {
         .border_1()
         .border_color(mc)
         .when(on, (el) => el.bg(mc).text_color(t.background).font_semibold())
-        .when(!on, (el) => el.text_color(mc).hover((s) => s.bg(`${mc}33`)))
+        .when(!on, (el) => el.text_color(mc).hover((s) => s.bg(t.hover)))
         .on_click((_e, cx) => {
           this.machine = k;
           this.at = 0;
@@ -176,6 +190,11 @@ export default class Zox extends View {
         .child(div().text_size(10.5).text_color(on ? t.background : t.dim).child(loading ? "…" : String(n)));
     };
 
+    // On All, rows name their machine with the same pill as the status bar (mods/nav).
+    const tag = (r) => all
+      ? h_flex().flex_none().h(16).px(5).rounded(5).items_center().text_size(10.5).font_bold()
+        .bg(machineColor(r.k)).text_color(t.background).child(r.k || "local")
+      : null;
     const row = (r, i) => {
       const on = start + i === this.at;
       const base = h_flex()
@@ -194,18 +213,22 @@ export default class Zox extends View {
       if (r.kind === "space") {
         const n = r.s.tabs.length;
         return base
-          .child(h_flex().size(18).flex_none().rounded(5).bg(machineColor(this.machine)).items_center().justify_center()
+          .child(h_flex().size(18).flex_none().rounded(5).bg(machineColor(r.k)).items_center().justify_center()
             .text_size(10.5).font_bold().text_color(t.background).child([...r.s.name][0]?.toUpperCase() ?? "?"))
           .child(div().flex_1().truncate().text_color(t.foreground).when(r.s.active, (el) => el.font_semibold()).child(r.s.name))
-          .child(div().text_size(11).text_color(t.dim).truncate().child(`${r.label} · ${n} tab${n === 1 ? "" : "s"}`));
+          .child(div().text_size(11).text_color(t.dim).truncate().child(`${r.label} · ${n} tab${n === 1 ? "" : "s"}`))
+          .when(tag(r) !== null, (el) => el.child(tag(r)));
       }
       return base
-        .child(svg("mods/files/folder.svg").size(16).flex_none().text_color(t.dim))
-        .child(div().flex_1().truncate().text_color(t.muted).child(r.label));
+        .child(svg("mods/files/folder.svg").size(16).flex_none().text_color(all ? machineColor(r.k) : t.dim))
+        .child(div().flex_1().truncate().text_color(t.muted).child(r.label))
+        .when(tag(r) !== null, (el) => el.child(tag(r)));
     };
 
-    const note =
-      d?.state === "loading" ? "Asking this machine for its zoxide list…"
+    const note = all
+      ? (rows.length === 0 ? (loadingAny ? "Asking machines for their zoxide lists…" : "No match")
+        : unreachable.length ? `Couldn't reach ${unreachable.map(labelOf).join(", ")}` : null)
+      : d?.state === "loading" ? "Asking this machine for its zoxide list…"
       : d?.state === "none" ? "zoxide isn't installed on this machine"
       : d?.state === "error" ? `Couldn't reach this machine${d.why ? `: ${d.why}` : ""}`
       : rows.length === 0 ? "No match"
@@ -235,10 +258,10 @@ export default class Zox extends View {
       })
       .child(h_flex().items_center()
         .child(div().flex_1().text_size(15).font_semibold().text_color(t.foreground).child("Spaces & directories"))
-        .child(div().text_size(11).text_color(t.dim).child("[ ] machine · ⏎ open · ctrl+d forget · esc")))
-      .when(keys.length > 1, (el) => el.child(h_flex().gap(4).flex_wrap().children(keys.map(tab))))
+        .child(div().text_size(11).text_color(t.dim).child("[ ] page · ⏎ open · ctrl+d forget · esc")))
+      .when(keys.length > 1, (el) => el.child(h_flex().gap(4).flex_wrap().children([ALL, ...keys].map(tab))))
       .child(
-        h_flex().h(36).flex_none().px(10).gap(8).items_center().rounded(9).border_1().border_color(machineColor(this.machine)).bg(t.background)
+        h_flex().h(36).flex_none().px(10).gap(8).items_center().rounded(9).border_1().border_color(all ? t.input : machineColor(this.machine)).bg(t.background)
           .child(svg("mods/workspace-chrome/search.svg").size(15).text_color(t.dim))
           .child(Input.new(this.input).flex_1().h_full().text_size(12.8).text_color(t.foreground)),
       )

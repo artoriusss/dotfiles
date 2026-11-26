@@ -17,6 +17,7 @@
     "alt-i": "space.prev",
     "alt-shift-c": "space.new",
     "alt-l": "nav.last",
+    "alt-w": "nav.other",
     "alt-f": "nav.toggle-fs",
     "alt-d": "nav.toggle-services",
     "alt-m": "nav.toggle-monitor",
