@@ -1,6 +1,6 @@
 // Space navigation, the Herdr App port of the TUI's workspace-history plugin.
 //
-//   nav.last              previous real space (MRU across all machines; _* skipped)
+//   nav.last              previous real space on this machine (MRU; _* skipped; nav.other crosses)
 //   nav.other             most recent real space on another machine (press again to come back)
 //   nav.toggle-fs         _fs       (yazi)  on the current space's machine
 //   nav.toggle-services   _services (shell) on the current space's machine
@@ -83,11 +83,13 @@ export default class Nav extends View {
     return { all, act };
   }
 
-  // The most recent real space that isn't the one shown.
+  // The most recent real space on the shown space's machine, other than the shown one.
   lastReal() {
     const { all, act } = this.track();
+    const here = act?.machine ?? null;
     const byId = new Map(all.map((s) => [s.id, s]));
-    return this.hist.map((id) => byId.get(id)).find((s) => s && !isTech(s) && s.id !== act?.id) ?? null;
+    return this.hist.map((id) => byId.get(id))
+      .find((s) => s && !isTech(s) && s.id !== act?.id && (s.machine ?? null) === here) ?? null;
   }
 
   goBack() {
@@ -160,7 +162,6 @@ export default class Nav extends View {
           .hover((st) => st.text_color(t.foreground))
           .on_click(() => this.goBack())
           .child(div().flex_none().text_color(t.dim).child("↩"))
-          .child(div().truncate().child(back.name))
-          .child(pill(back.machine ?? null, true))));
+          .child(div().truncate().child(back.name))));
   }
 }
