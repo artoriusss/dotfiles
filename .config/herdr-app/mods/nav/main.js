@@ -6,9 +6,14 @@
 //   nav.toggle-services   _services (shell) on the current space's machine
 //   nav.toggle-monitor    _monitor  (htop)  on the current space's machine
 //   nav.scrollback        the focused terminal's screen + history in nvim (copy mode)
+//   nav.zox-return        (sent by mods/zox on ctrl+d) reopen zox once the space it closed is gone
 //
 // A toggle goes to that machine's technical space, making it if missing;
 // pressed inside it, it goes back to the last real space.
+// After a reboot (or core crash/logout) the core gives every kept terminal a
+// plain shell and never reruns its command, so on the way in a toggle swaps
+// recovered shells in the space's first tab for a fresh yazi/htop. A shell
+// left by quitting the program yourself is not recovered and stays.
 //
 // Keys reach shown copies only, so this is the status bar of the `mine` layout
 // (replacing the shipped workspace-status): the shown space's machine, branch
@@ -16,7 +21,7 @@
 
 import { View, div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { spaces, machines, agents, run, theme, nextCommand, focused, hc, openOverlay, notify } from "herdr";
+import { spaces, panes, machines, agents, exec, run, theme, nextCommand, focused, hc, openOverlay, notify, shared, setShared } from "herdr";
 
 const TECH = {
   "toggle-fs": { name: "_fs", argv: ["yazi"] },
@@ -46,11 +51,77 @@ async function scrollback() {
     layout: { type: "column", children: [{ type: "block", content: { terminal: address } }] } });
 }
 
+// zox closes itself before space.close (the app's confirm dialog takes the
+// keyboard), so it can't wait for the answer; this mod outlives it. Gone =
+// confirmed: reopen zox where it was. Still there after a while = cancelled.
+async function zoxReturn(cx) {
+  const req = shared("zox.return");
+  if (!req?.space) return;
+  for (let i = 0; i < 1200; i++) { // 2 min
+    await cx.sleep(100);
+    const now = shared("zox.return");
+    if (now?.at_ms !== req.at_ms) return; // superseded or reopened
+    if (!spaces().some((s) => s.id === req.space)) {
+      setShared("zox.return", { ...req, reopen: true });
+      return void run("mod.open", { name: "zox" });
+    }
+  }
+  setShared("zox.return", null);
+}
+
 const isTech = (s) => s.named && s.name.startsWith("_");
+
+// A terminal is recovered when its process started after the terminal was
+// made: the core replaced the lost program with a shell. Both times come from
+// the terminal's own machine, so clock skew doesn't matter.
+async function recovered(terminal, machine) {
+  const r = await hc(["get", terminal, "--json"]);
+  if (r.code !== 0) return false;
+  const t = JSON.parse(r.stdout);
+  if (!t.pid || !t.created_ms || t.state !== "live") return false;
+  const e = await exec("sh", ["-c", 'echo "$(date +%s) $(ps -o etimes= -p "$1")"', "sh", String(t.pid)],
+    { on: machine, timeout: 5000 });
+  const [now, age] = e.stdout.trim().split(/\s+/).map(Number);
+  if (!Number.isFinite(now) || !Number.isFinite(age)) return false;
+  return (now - age) * 1000 > t.created_ms + 10000;
+}
+
+// pane.split runs argv bare, without the PATH your shell rc sets up (yazi is
+// in linuxbrew on aistation0), so wrap it like space.new does: the machine's
+// interactive shell runs it and stays open after it exits.
+async function inShell(argv, machine) {
+  const r = await exec("sh", ["-c", 'printf %s "$SHELL"'], { on: machine, timeout: 5000 });
+  const sh = r.stdout.trim() || "/bin/sh";
+  return [sh, "-ic", '"$@"; exec "$0" -i', sh, ...argv];
+}
+
+// run() doesn't wait, so the old pane closes only once its replacement is
+// there; closing first would end the tab (and the space) with it.
+async function heal(space, argv, cx) {
+  const first = space.tabs[0]?.id;
+  const lost = panes().filter((p) => p.tab === first && p.terminal && p.program?.shell);
+  let wrapped = null;
+  for (const p of lost) {
+    try {
+      if (!(await recovered(p.terminal, space.machine ?? null))) continue;
+      wrapped ??= await inShell(argv, space.machine ?? null);
+      const before = new Set(panes().filter((q) => q.tab === p.tab).map((q) => q.pane));
+      run("pane.split", { pane: p.pane, direction: "right", argv: wrapped });
+      let fresh = null;
+      for (let i = 0; i < 50 && !fresh; i++) {
+        await cx.sleep(100);
+        fresh = panes().find((q) => q.tab === p.tab && !before.has(q.pane));
+      }
+      if (fresh) run("pane.close", { pane: p.pane });
+    } catch (e) {
+      notify({ title: "Restore " + space.name, body: String(e), level: "warning" });
+    }
+  }
+}
 
 // One color per machine, so you always see where you are. Same rule in mods/zox.
 // null = this computer. Unlisted machines get a stable color from their name.
-const MACHINE_COLORS = { "": "#b4eb34", "11.2.2.228": "#ff8c3b" };
+const MACHINE_COLORS = { "": "#b4eb34", "aistation0": "#ff8c3b" };
 const SPARE = ["#3bc8ff", "#ff5fd2", "#ffd23b", "#ff5f5f", "#9d7bff"];
 function machineColor(m) {
   const k = m ?? "";
@@ -66,7 +137,7 @@ export default class Nav extends View {
     cx.spawn(async (cx) => {
       for (;;) {
         const c = await nextCommand();
-        this.command(c);
+        this.command(c, cx);
         cx.notify();
       }
     });
@@ -110,17 +181,21 @@ export default class Nav extends View {
     else notify({ title: "Other machine", body: "No space on another reachable machine", level: "info" });
   }
 
-  command(c) {
+  command(c, cx) {
     if (c === "last") return this.goBack();
     if (c === "other") return this.goOther();
     if (c === "scrollback") return void scrollback();
+    if (c === "zox-return") return void cx.spawn((cx) => zoxReturn(cx));
     const tech = TECH[c];
     if (!tech) return;
     const { all, act } = this.track();
     if (act && isTech(act) && act.name === tech.name) return this.goBack();
     const machine = act?.machine ?? null;
     const there = all.find((s) => isTech(s) && s.name === tech.name && (s.machine ?? null) === machine);
-    if (there) run("space.select", { id: there.id });
+    if (there) {
+      run("space.select", { id: there.id });
+      if (tech.argv) cx.spawn((cx) => heal(there, tech.argv, cx));
+    }
     else run("space.new", { name: tech.name, machine: machine ?? "", ...(tech.argv ? { argv: tech.argv } : {}), focus: true });
   }
 

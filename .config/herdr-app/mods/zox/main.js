@@ -6,12 +6,12 @@
 //   [ / ]       previous / next page: All, then each machine (or click its tab)
 //   ↑ ↓ / Tab   move
 //   Enter       go to the space, or make a space in that directory there
-//   ctrl+d      close the space (the app asks first) / drop the dir from zoxide
+//   ctrl+d      close the space (the app asks first, then this comes back) / drop the dir from zoxide
 //   Esc         leave
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { spaces, panes, machines, run, exec, theme, props, closeOverlay } from "herdr";
+import { spaces, panes, machines, run, exec, theme, props, closeOverlay, shared, setShared } from "herdr";
 
 const ROW = 32;
 const MAX_ROWS = 12;
@@ -22,7 +22,7 @@ const PATHS = 'PATH="$HOME/.local/bin:$HOME/.cargo/bin:$HOME/bin:/home/linuxbrew
 const PROBE = PATHS + `printf '%s\\n' "$HOME"; if command -v zoxide >/dev/null 2>&1; then zoxide query --list; else echo ${NO_ZOXIDE}; fi`;
 
 // Same per-machine colors as mods/nav.
-const MACHINE_COLORS = { "": "#b4eb34", "11.2.2.228": "#ff8c3b" };
+const MACHINE_COLORS = { "": "#b4eb34", "aistation0": "#ff8c3b" };
 const SPARE = ["#3bc8ff", "#ff5fd2", "#ffd23b", "#ff5f5f", "#9d7bff"];
 function machineColor(k) {
   if (MACHINE_COLORS[k]) return MACHINE_COLORS[k];
@@ -35,17 +35,23 @@ const keyOf = (m) => m ?? ""; // "" = this computer, as space.new {machine} take
 const ALL = "*"; // page key for every machine at once
 const labelOf = (k) => (k === ALL ? "All" : k ? k : "This computer");
 const norm = (p) => (p || "/").replace(/(.)\/+$/, "$1");
+// Handed to mods/nav across a space close: which space, and the page to come back to.
+const RETURN = "zox.return";
 const tilde = (p, home) => (!home ? p : p === home ? "~" : p.startsWith(home + "/") ? "~" + p.slice(home.length) : p);
 
 export default class Zox extends View {
   init(_props, cx) {
-    this.filter = "";
-    this.at = 0;
+    // Back from a ctrl+d close (mods/nav reopened us): same page, filter and row.
+    const back = shared(RETURN);
+    const resume = back && back.reopen ? back : null;
+    if (back) setShared(RETURN, null);
+    this.filter = resume?.filter ?? "";
+    this.at = resume?.at ?? 0;
     this.data = {}; // machine key -> { state: "loading" | "ok" | "none" | "error", home, dirs }
     const active = spaces().find((s) => s.active);
     this.here = keyOf(active?.machine);
-    this.machine = ALL; // the page shown: ALL or a machine key
-    this.input = InputState.new({ placeholder: "Space or directory…" });
+    this.machine = resume?.machine ?? ALL; // the page shown: ALL or a machine key
+    this.input = InputState.new({ placeholder: "Space or directory…", value: this.filter });
     this.input.on("change", (_e, cx) => {
       this.filter = this.input.value();
       this.at = 0;
@@ -135,9 +141,11 @@ export default class Zox extends View {
     if (r.kind === "space") {
       // Leave first: the app's "close this space?" dialog would take the
       // keyboard from under this popup and leave it dead (the shipped menu
-      // does the same).
+      // does the same). mods/nav reopens this once the space is gone.
+      setShared(RETURN, { space: r.s.id, machine: this.machine, filter: this.filter, at: this.at, at_ms: Date.now() });
       this.close();
       run("space.close", { id: r.s.id });
+      run("nav.zox-return");
       return;
     }
     const k = r.k;

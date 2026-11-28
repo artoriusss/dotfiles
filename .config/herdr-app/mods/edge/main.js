@@ -7,7 +7,7 @@ import { View, div } from "gpui-kit";
 import { spaces } from "herdr";
 
 // Same per-machine colors as mods/nav and mods/zox. null = this computer.
-const MACHINE_COLORS = { "": "#b4eb34", "11.2.2.228": "#ff8c3b" };
+const MACHINE_COLORS = { "": "#b4eb34", "aistation0": "#ff8c3b" };
 const SPARE = ["#3bc8ff", "#ff5fd2", "#ffd23b", "#ff5f5f", "#9d7bff"];
 function machineColor(m) {
   const k = m ?? "";
