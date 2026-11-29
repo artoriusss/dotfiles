@@ -1,7 +1,7 @@
 // Space navigation, the Herdr App port of the TUI's workspace-history plugin.
 //
 //   nav.last              previous real space on this machine (MRU; _* skipped; nav.other crosses)
-//   nav.other             most recent real space on another machine (press again to come back)
+//   nav.other             most recent space (tech included) on another machine (press again to come back)
 //   nav.toggle-fs         _fs       (yazi)  on the current space's machine
 //   nav.toggle-services   _services (shell) on the current space's machine
 //   nav.toggle-monitor    _monitor  (htop)  on the current space's machine
@@ -168,15 +168,15 @@ export default class Nav extends View {
     if (s) run("space.select", { id: s.id });
   }
 
-  // Most recent real space on a machine other than the shown one; with no
-  // history there yet, the first real space on a reachable other machine.
+  // Most recent space (tech spaces included) on a machine other than the shown
+  // one; with no history there yet, the first real space on a reachable other machine.
   goOther() {
     const { all, act } = this.track();
     const here = act?.machine ?? null;
     const up = new Set(machines().filter((m) => m.layout !== "unavailable").map((m) => m.name ?? null));
-    const ok = (s) => s && !isTech(s) && (s.machine ?? null) !== here && up.has(s.machine ?? null);
+    const ok = (s) => s && (s.machine ?? null) !== here && up.has(s.machine ?? null);
     const byId = new Map(all.map((s) => [s.id, s]));
-    const s = this.hist.map((id) => byId.get(id)).find(ok) ?? all.find(ok);
+    const s = this.hist.map((id) => byId.get(id)).find(ok) ?? all.find((s) => ok(s) && !isTech(s));
     if (s) run("space.select", { id: s.id });
     else notify({ title: "Other machine", body: "No space on another reachable machine", level: "info" });
   }
