@@ -12,7 +12,8 @@
 
     "alt-s": "mod.open:zox",
     "alt-a": "mod.open:picker",
-    "alt-[": "nav.scrollback",
+    "alt-[": "nav.copy",
+    "alt-t": "nav.todo",
     "alt-e": "space.next",
     "alt-i": "space.prev",
     "alt-shift-c": "space.new",

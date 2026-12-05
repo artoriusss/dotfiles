@@ -5,7 +5,9 @@
 //   nav.toggle-fs         _fs       (yazi)  on the current space's machine
 //   nav.toggle-services   _services (shell) on the current space's machine
 //   nav.toggle-monitor    _monitor  (htop)  on the current space's machine
-//   nav.scrollback        the focused terminal's screen + history in nvim (copy mode)
+//   nav.copy              copy mode on the focused terminal, in place (keys: copy.js; again leaves)
+//   nav.scrollback        the focused terminal's screen + history in nvim (q quits)
+//   nav.todo              omm in a popup, always on this computer (again or q closes it)
 //   nav.zox-return        (sent by mods/zox on ctrl+d) reopen zox once the space it closed is gone
 //
 // A toggle goes to that machine's technical space, making it if missing;
@@ -21,14 +23,15 @@
 
 import { View, div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { spaces, panes, machines, agents, exec, run, theme, nextCommand, focused, hc, openOverlay, notify, shared, setShared } from "herdr";
+import { Copy } from "./copy.js";
+import { spaces, panes, machines, agents, exec, run, theme, nextCommand, focused, hc, openOverlay, closeOverlay, notify, shared, setShared } from "herdr";
 
 const TECH = {
   "toggle-fs": { name: "_fs", argv: ["yazi"] },
   "toggle-services": { name: "_services" },
   "toggle-monitor": { name: "_monitor", argv: ["htop"] },
 };
-// Copy mode: dump a terminal's text into nvim in a dialog. The dialog closes
+// Scrollback in an editor: dump a terminal's text into nvim in a dialog. The dialog closes
 // itself when nvim quits (the terminal is --rm). Remote terminals are read
 // from here, so nvim and its clipboard are local.
 const SCROLLBACK_LINES = 10000;
@@ -37,18 +40,51 @@ export PATH="$HOME/.local/bin:$PATH"
 f=$(mktemp --suffix=.scrollback)
 trap 'rm -f "$f"' EXIT
 hc read "$1" --lines ${SCROLLBACK_LINES} | sed '/^\\[hc\\] incomplete:/d' | awk '{l[NR]=$0} NF{last=NR} END{for(i=1;i<=last;i++)print l[i]}' > "$f"
-nvim -R + "$f"
+nvim -R + -c 'nnoremap <buffer><nowait> q <cmd>qa!<cr>' "$f"
 `;
 
 async function scrollback() {
   const term = focused()?.terminal;
-  if (!term) return notify({ title: "Copy mode", body: "No terminal focused", level: "warning" });
+  if (!term) return notify({ title: "Scrollback", body: "No terminal focused", level: "warning" });
   const r = await hc(["run", "--json", "--bg", "--rm", "--no-parent", "--no-notify",
     "--", "sh", "-c", SCROLLBACK_SH, "sh", term]);
-  if (r.code !== 0) return notify({ title: "Copy mode", body: r.stderr.trim() || "hc run failed", level: "error" });
+  if (r.code !== 0) return notify({ title: "Scrollback", body: r.stderr.trim() || "hc run failed", level: "error" });
   const { address } = JSON.parse(r.stdout);
   openOverlay({ kind: "dialog", modal: true, width: 0.9, height: 0.9,
     layout: { type: "column", children: [{ type: "block", content: { terminal: address } }] } });
+}
+
+// Todo: omm in a dialog, always on this computer whatever machine the shown
+// space is on: one list. Like copy mode it's a --rm terminal: quitting omm closes it,
+// and no space is visited, so alt+l/alt+w history stays as it was. hc runs it
+// bare (no shell rc), hence the PATH: omm is a mise shim.
+const TODO_SH = `
+export PATH="$HOME/.local/share/mise/shims:$PATH"
+exec omm
+`;
+
+// alt+t again closes it. There's no list of open overlays, so the popup counts
+// as open while its terminal lives (q removes it, being --rm); closing it
+// that way ends omm, which saves each change as you make it.
+let todoOpen = null; // { overlay, address }
+
+async function todo() {
+  if (todoOpen) {
+    const { overlay, address } = todoOpen;
+    todoOpen = null;
+    const g = await hc(["get", address, "--json"]);
+    if (g.code === 0 && JSON.parse(g.stdout).state === "live") {
+      closeOverlay(overlay);
+      return void hc(["kill", address]);
+    }
+  }
+  const r = await hc(["run", "--json", "--bg", "--rm", "--no-parent", "--no-notify",
+    "--", "sh", "-c", TODO_SH]);
+  if (r.code !== 0) return notify({ title: "Todo", body: r.stderr.trim() || "hc run failed", level: "error" });
+  const { address } = JSON.parse(r.stdout);
+  const overlay = openOverlay({ kind: "dialog", modal: true, width: 0.7, height: 0.8,
+    layout: { type: "column", children: [{ type: "block", content: { terminal: address } }] } });
+  todoOpen = { overlay, address };
 }
 
 // zox closes itself before space.close (the app's confirm dialog takes the
@@ -134,6 +170,8 @@ function machineColor(m) {
 export default class Nav extends View {
   init(_props, cx) {
     this.hist = []; // space ids, most recently shown first
+    this.copy = null; // copy mode, while it has the keyboard
+    this.handle = cx.focus_handle();
     cx.spawn(async (cx) => {
       for (;;) {
         const c = await nextCommand();
@@ -184,7 +222,9 @@ export default class Nav extends View {
   command(c, cx) {
     if (c === "last") return this.goBack();
     if (c === "other") return this.goOther();
+    if (c === "copy") return void cx.spawn((cx) => this.toggleCopy(cx));
     if (c === "scrollback") return void scrollback();
+    if (c === "todo") return void todo();
     if (c === "zox-return") return void cx.spawn((cx) => zoxReturn(cx));
     const tech = TECH[c];
     if (!tech) return;
@@ -199,8 +239,61 @@ export default class Nav extends View {
     else run("space.new", { name: tech.name, machine: machine ?? "", ...(tech.argv ? { argv: tech.argv } : {}), focus: true });
   }
 
+  // Copy mode (copy.js) moves a selection on the terminal itself; this bar
+  // takes the keyboard for it and shows the mode. The handle is tracked only
+  // meanwhile, so a click on the bar never takes the keyboard from a terminal.
+  async toggleCopy(cx) {
+    if (this.copy) return this.endCopy(true, cx);
+    const f = focused();
+    if (!f?.terminal) return notify({ title: "Copy mode", body: "No terminal focused", level: "warning" });
+    const copy = this.copy = new Copy(f.terminal, f.pane);
+    cx.notify();
+    await cx.sleep(30); // a frame with the handle in it
+    this.handle.focus();
+    if (!(await copy.start(cx))) {
+      if (this.copy === copy) this.endCopy(true, cx);
+      return notify({ title: "Copy mode", body: "Can't read this terminal", level: "warning" });
+    }
+    cx.notify();
+    // Leave after a copy (a beat later: the copy reads the selection), or
+    // when the keyboard went elsewhere: a click, another tab or space.
+    while (this.copy === copy) {
+      await cx.sleep(50);
+      if (this.copy !== copy) break;
+      if (copy.yanked) { copy.copy(); await cx.sleep(60); if (this.copy === copy) this.endCopy(false, cx); }
+      else if (!this.handle.is_focused()) {
+        this.copy = null;
+        if (focused()?.terminal !== copy.term) copy.leave(false);
+        cx.notify();
+      }
+    }
+  }
+
+  endCopy(refocus, cx) {
+    const copy = this.copy;
+    this.copy = null;
+    copy?.leave(refocus);
+    cx.notify();
+  }
+
+  copyKey(e, cx) {
+    const copy = this.copy;
+    const m = e.modifiers;
+    if (!copy || m.alt || m.platform) return; // alt is the app's: tabs, spaces, alt+[ again
+    cx.stop_propagation();
+    if (!copy.ready || copy.yanked) return;
+    const ch = e.key_char;
+    let k = !m.control && ch && [...ch].length === 1 && ch >= " " ? ch : e.keystroke;
+    if (k === "space") k = " ";
+    const up = /^shift-([a-z])$/.exec(k);
+    if (up) k = up[1].toUpperCase();
+    if (copy.key(k) === "quit") return this.endCopy(true, cx);
+    cx.notify();
+  }
+
   render() {
     const t = theme();
+    const copy = this.copy;
     const back = this.lastReal();
     const act = spaces().find((x) => x.active);
     const m = act?.machine ?? null;
@@ -224,6 +317,12 @@ export default class Nav extends View {
       .items_center()
       .text_size(11.8)
       .text_color(t.muted)
+      .when(Boolean(copy), (el) => el
+        .track_focus(this.handle)
+        .on_key_down((e, cx) => this.copyKey(e, cx))
+        .child(h_flex().flex_none().items_center().rounded(5).font_bold().h(19).px(8).text_size(11.5)
+          .bg(t.foreground).text_color(t.background).child(copy.label()))
+        .child(div().flex_none().text_color(t.foreground).child(copy.ready ? copy.info() : "")))
       .child(pill(m, false))
       .when(Boolean(act?.branch), (el) => el.child(item("branch", act.branch)))
       .child(h_flex().gap(6).items_center()

@@ -1,1 +1,1 @@
-{ "place": "none", "title": "Space nav" }
+{ "place": "none", "title": "Space nav", "palette": [{ "title": "Scrollback in nvim", "command": "nav.scrollback", "words": "copy history editor" }] }
